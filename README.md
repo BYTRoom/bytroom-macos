@@ -1,0 +1,9 @@
+# BytRoom for macOS
+
+A native menu-bar companion. Move the pointer to the bottom-left corner to open the launcher, or use the menu-bar icon. Choose Clean My PC to pause keyboard input while cleaning; click Finish cleaning to restore it. The menu bar also offers a stop control.
+
+## Build and run
+
+Requires macOS 13 or later and Xcode command-line tools. Run `./build.sh`, then open `build/BytRoom.app`. Grant BytRoom Accessibility access in System Settings when prompted, then start cleaning again. Keep the app at a stable path so macOS can remember permission. Haptic feedback depends on supported hardware.
+
+Keyboard protection uses a session event tap and may not block system-reserved shortcuts or input on secure system screens. It stops when the app quits or the event tap is interrupted. The pointer remains usable throughout.
