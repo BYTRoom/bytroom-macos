@@ -10,6 +10,7 @@ final class KeyboardLock: ObservableObject {
     private var source: CFRunLoopSource?
 
     func start() {
+        guard !active else { return }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         guard AXIsProcessTrustedWithOptions(options) else {
             error = "Allow BytRoom in System Settings → Privacy & Security → Accessibility, then try again."
@@ -30,9 +31,20 @@ final class KeyboardLock: ObservableObject {
             return
         }
         tap = eventTap
-        source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        guard let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0) else {
+            CFMachPortInvalidate(eventTap)
+            tap = nil
+            error = "Could not initialize keyboard protection. Please restart BytRoom and try again."
+            return
+        }
+        source = runLoopSource
+        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
         CGEvent.tapEnable(tap: eventTap, enable: true)
+        guard CGEvent.tapIsEnabled(tap: eventTap) else {
+            stop()
+            error = "Keyboard protection could not be enabled. Check Accessibility permission and restart BytRoom."
+            return
+        }
         error = nil
         active = true
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
@@ -46,8 +58,15 @@ final class KeyboardLock: ObservableObject {
     deinit { stop() }
 }
 
+// A non-activating panel must explicitly accept the first mouse click.
+final class LauncherHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let lock = KeyboardLock()
+    let clipboard = ClipboardStore()
+    var toolsWindow: NSWindow?
     var panel: NSPanel?
     var timer: Timer?
     var armed = true
@@ -96,12 +115,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openFromMenu() { show(on: NSScreen.main ?? NSScreen.screens[0]) }
     @objc func stopCleaning() { lock.stop(); panel?.close() }
     @objc func quit() { lock.stop(); NSApp.terminate(nil) }
+    func showTools(settings: Bool) {
+        hide()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.title = settings ? "BytRoom Settings" : "Clipboard History"
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ToolsView(store: clipboard, settings: settings))
+        window.center()
+        toolsWindow = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
     func show(on screen: NSScreen) {
         if panel?.isVisible == true { return }
         let panel = NSPanel(contentRect: NSRect(x: screen.frame.minX, y: screen.frame.minY, width: 320, height: 320), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
         panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = NSHostingView(rootView: LauncherView(lock: lock))
+        panel.contentView = LauncherHostingView(rootView: LauncherView(lock: lock, openTools: { [weak self] settings in self?.showTools(settings: settings) }))
         panel.alphaValue = 0
         self.panel = panel; showingScreen = screen; lastInside = Date()
         panel.orderFrontRegardless()
@@ -129,14 +159,15 @@ struct QuarterDisc: Shape {
 struct LauncherView: View {
     @ObservedObject var lock: KeyboardLock
     @State private var hovered = false
+    let openTools: (Bool) -> Void
     var body: some View {
         ZStack(alignment: .topLeading) {
             // SwiftPM's resource bundle is embedded in the app's Resources directory.
             if let root = Bundle.main.resourceURL,
-               let image = NSImage(contentsOf: root.appendingPathComponent("BytRoom_BytRoom.bundle/Resources/LogoTransparent.png")) {
+               let image = NSImage(contentsOf: root.appendingPathComponent("BytRoom_BytRoom.bundle/Resources/Logo.png")) {
                 Image(nsImage: image).resizable().scaledToFit()
                     .frame(width: 116, height: 116)
-                    .position(x: 58, y: 262)
+                    .position(x: 65, y: 255)
                     .accessibilityLabel("BytRoom")
             }
             Button {
@@ -158,9 +189,13 @@ struct LauncherView: View {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { hovered = inside }
                     if inside { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
                 }
-                .position(x: 151, y: 168)
-            if hovered || lock.error != nil {
-                Text(lock.error ?? (lock.active ? "Finish cleaning" : "Clean My PC"))
+                .position(x: 190, y: 260)
+            toolButton(symbol: "doc.on.clipboard", label: "Clipboard history") { openTools(false) }
+                .position(x: 155, y: 175)
+            toolButton(symbol: "gearshape", label: "Settings") { openTools(true) }
+                .position(x: 68, y: 130)
+            if let error = lock.error {
+                Text(error)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
@@ -168,11 +203,25 @@ struct LauncherView: View {
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.25), lineWidth: 0.5))
                     .frame(maxWidth: 205)
-                    .position(x: 155, y: 225)
+                    .position(x: 165, y: 150)
                     .allowsHitTesting(false)
             }
         }.frame(width: 320, height: 320).clipped()
     }
+    func toolButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            action()
+        } label: {
+            ZStack {
+                Circle().fill(.ultraThinMaterial)
+                Circle().fill(LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.05), .black.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Circle().stroke(.white.opacity(0.4), lineWidth: 1)
+                Image(systemName: symbol).font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
+            }.frame(width: 68, height: 68).shadow(color: .black.opacity(0.22), radius: 12, y: 6)
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+
 }
 
 let app = NSApplication.shared
