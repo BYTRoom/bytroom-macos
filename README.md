@@ -10,4 +10,4 @@ Keyboard protection uses a session event tap and may not block system-reserved s
 
 ## Clipboard and settings
 
-The clipboard icon opens the last 30 copied text items. Select an item to copy it again. History is held only in memory until the app quits; it may include sensitive copied text. Use Settings to pause collection or clear the history. Clipboard monitoring begins while BytRoom is running.
+The clipboard icon opens the last 30 copied text and image items. Select an item to copy it again, or use the save button on an image to save it as a PNG (Desktop is the default). Images larger than 20 MB encoded as PNG are not kept. History is held only in memory until the app quits; it may include sensitive copied content. Use Settings to pause collection or clear the history. Clipboard monitoring begins while BytRoom is running.
