@@ -8,12 +8,26 @@ final class KeyboardLock: ObservableObject {
     @Published var error: String?
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
+    private var dismissError: DispatchWorkItem?
+    private func showError(_ message: String) {
+        dismissError?.cancel()
+        error = message
+        let work = DispatchWorkItem { [weak self] in self?.error = nil }
+        dismissError = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
+    func refreshPermissionIfNeeded() {
+        if error != nil && AXIsProcessTrusted() && error?.hasPrefix("Allow BytRoom") == true {
+            dismissError?.cancel(); error = nil
+        }
+    }
 
     func start() {
         guard !active else { return }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        guard AXIsProcessTrustedWithOptions(options) else {
-            error = "Allow BytRoom in System Settings → Privacy & Security → Accessibility, then try again."
+        guard AXIsProcessTrusted() else {
+            _ = AXIsProcessTrustedWithOptions(options)
+            showError("Allow BytRoom in System Settings → Privacy & Security → Accessibility, then try again.")
             return
         }
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
@@ -21,20 +35,20 @@ final class KeyboardLock: ObservableObject {
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let info = info {
                     let lock = Unmanaged<KeyboardLock>.fromOpaque(info).takeUnretainedValue()
-                    DispatchQueue.main.async { lock.stop(); lock.error = "Keyboard protection was interrupted. Start it again to continue." }
+                    DispatchQueue.main.async { lock.stop(); lock.showError("Keyboard protection was interrupted. Start it again to continue.") }
                 }
                 return Unmanaged.passUnretained(event)
             }
             return nil
         }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            error = "Could not start keyboard protection. Check Accessibility permission and try again."
+            showError("Could not start keyboard protection. Check Accessibility permission and try again.")
             return
         }
         tap = eventTap
         guard let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0) else {
             CFMachPortInvalidate(eventTap)
             tap = nil
-            error = "Could not initialize keyboard protection. Please restart BytRoom and try again."
+            showError("Could not initialize keyboard protection. Please restart BytRoom and try again.")
             return
         }
         source = runLoopSource
@@ -42,7 +56,7 @@ final class KeyboardLock: ObservableObject {
         CGEvent.tapEnable(tap: eventTap, enable: true)
         guard CGEvent.tapIsEnabled(tap: eventTap) else {
             stop()
-            error = "Keyboard protection could not be enabled. Check Accessibility permission and restart BytRoom."
+            showError("Keyboard protection could not be enabled. Check Accessibility permission and restart BytRoom.")
             return
         }
         error = nil
@@ -86,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.checkCorner() }
     }
     func checkCorner() {
+        lock.refreshPermissionIfNeeded()
         let point = NSEvent.mouseLocation
         if let panel = panel, panel.isVisible, let screen = showingScreen {
             let dx = point.x - screen.frame.minX
@@ -93,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let inside = dx >= 0 && dy >= 0 && hypot(dx, dy) < 310
             panel.ignoresMouseEvents = !inside
             if inside { lastInside = Date() }
-            else if Date().timeIntervalSince(lastInside) > 0.65 { hide() }
+            else if Date().timeIntervalSince(lastInside) > 0.3 { hide() }
             return
         }
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
@@ -145,55 +160,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 }
 
-struct QuarterDisc: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let center = CGPoint(x: 0, y: rect.height)
-        path.move(to: center)
-        path.addArc(center: center, radius: rect.width, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
-        path.closeSubpath()
-        return path
+struct GlassToolButton: View {
+    let symbol: String
+    let label: String
+    var active = false
+    let action: () -> Void
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().fill(.ultraThinMaterial)
+                Circle().fill(LinearGradient(colors: [active ? .mint.opacity(0.75) : .white.opacity(0.32), .white.opacity(0.06), .black.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Circle().stroke(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.12), .white.opacity(0.32)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                Image(systemName: symbol).font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
+            }.frame(width: 68, height: 68).shadow(color: .black.opacity(0.22), radius: 12, y: 6)
+                .scaleEffect(hovered && !reduceMotion ? 1.1 : 1)
+        }.buttonStyle(GlassPressStyle()).accessibilityLabel(label)
+            .onHover { inside in
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7)) { hovered = inside }
+                if inside { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+            }
+    }
+}
+struct GlassPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
 struct LauncherView: View {
     @ObservedObject var lock: KeyboardLock
-    @State private var hovered = false
     let openTools: (Bool) -> Void
     var body: some View {
         ZStack(alignment: .topLeading) {
             // SwiftPM's resource bundle is embedded in the app's Resources directory.
             if let root = Bundle.main.resourceURL,
-               let image = NSImage(contentsOf: root.appendingPathComponent("BytRoom_BytRoom.bundle/Resources/Logo.png")) {
-                Image(nsImage: image).resizable().scaledToFit()
-                    .frame(width: 116, height: 116)
-                    .position(x: 65, y: 255)
-                    .accessibilityLabel("BytRoom")
-            }
-            Button {
-                if lock.active { lock.stop() } else { lock.start() }
-            } label: {
+               let image = NSImage(contentsOf: root.appendingPathComponent("BytRoom_BytRoom.bundle/Resources/LogoTransparent.png")) {
                 ZStack {
                     Circle().fill(.ultraThinMaterial)
-                    Circle().fill(LinearGradient(colors: [lock.active ? .mint.opacity(0.75) : .white.opacity(0.32), .white.opacity(0.06), .black.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    Circle().stroke(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.12), .white.opacity(0.32)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
-                    Image(systemName: lock.active ? "checkmark" : "keyboard")
-                        .font(.system(size: 23, weight: .medium)).foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                }.frame(width: 68, height: 68)
-                    .shadow(color: .black.opacity(0.22), radius: 12, y: 6)
-                    .scaleEffect(hovered ? 1.1 : 1)
-            }.buttonStyle(.plain)
-                .accessibilityLabel(lock.active ? "Finish cleaning" : "Start Clean My PC")
-                .onHover { inside in
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { hovered = inside }
-                    if inside { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
-                }
-                .position(x: 190, y: 260)
-            toolButton(symbol: "doc.on.clipboard", label: "Clipboard history") { openTools(false) }
-                .position(x: 155, y: 175)
-            toolButton(symbol: "gearshape", label: "Settings") { openTools(true) }
-                .position(x: 68, y: 130)
+                    Circle().fill(LinearGradient(colors: [.white.opacity(0.25), .clear, .black.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Circle().stroke(.white.opacity(0.45), lineWidth: 1)
+                    Image(nsImage: image).resizable().scaledToFit().frame(width: 78, height: 78)
+                }.frame(width: 94, height: 94).clipShape(Circle())
+                    .position(x: 65, y: 255).accessibilityLabel("BytRoom")
+            }
+            GlassToolButton(symbol: lock.active ? "checkmark" : "keyboard", label: lock.active ? "Finish cleaning" : "Start Clean My PC", active: lock.active) {
+                if lock.active { lock.stop() } else { lock.start() }
+            }.position(x: 190, y: 260)
+            GlassToolButton(symbol: "doc.on.clipboard", label: "Clipboard history") {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now); openTools(false)
+            }.position(x: 155, y: 175)
+            GlassToolButton(symbol: "gearshape", label: "Settings") {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now); openTools(true)
+            }.position(x: 68, y: 130)
             if let error = lock.error {
                 Text(error)
                     .font(.system(size: 11, weight: .medium))
@@ -207,19 +229,6 @@ struct LauncherView: View {
                     .allowsHitTesting(false)
             }
         }.frame(width: 320, height: 320).clipped()
-    }
-    func toolButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
-        Button {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            action()
-        } label: {
-            ZStack {
-                Circle().fill(.ultraThinMaterial)
-                Circle().fill(LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.05), .black.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                Circle().stroke(.white.opacity(0.4), lineWidth: 1)
-                Image(systemName: symbol).font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
-            }.frame(width: 68, height: 68).shadow(color: .black.opacity(0.22), radius: 12, y: 6)
-        }.buttonStyle(.plain).accessibilityLabel(label)
     }
 
 }
