@@ -1,6 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ -z "${BYTROOM_SIGNING_IDENTITY:-}" ]]; then
+    echo "Set BYTROOM_SIGNING_IDENTITY to a stable code-signing identity. Refusing ad-hoc signing." >&2
+    exit 1
+fi
+if ! security find-identity -v -p codesigning | rg -F -q -- "$BYTROOM_SIGNING_IDENTITY"; then
+    echo "Code-signing identity not available or trusted: $BYTROOM_SIGNING_IDENTITY" >&2
+    exit 1
+fi
 swift build -c release
 APP="$(pwd)/build/BytRoom.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -21,5 +29,5 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleExecutable</key><string>BytRoom</string><key>CFBundleIdentifier</key><string>com.bytroom.macos</string><key>CFBundleIconFile</key><string>BytRoom</string><key>CFBundleName</key><string>BytRoom</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/></dict></plist>
 PLIST
-codesign --force --deep --sign "${BYTROOM_SIGNING_IDENTITY:--}" "$APP"
+codesign --force --deep --options runtime --identifier com.bytroom.macos --sign "$BYTROOM_SIGNING_IDENTITY" "$APP"
 echo "Built $APP"

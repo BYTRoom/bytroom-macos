@@ -1,76 +1,6 @@
 import AppKit
 import SwiftUI
-import ApplicationServices
 import QuartzCore
-
-final class KeyboardLock: ObservableObject {
-    @Published var active = false
-    @Published var error: String?
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
-    private var dismissError: DispatchWorkItem?
-    private func showError(_ message: String) {
-        dismissError?.cancel()
-        error = message
-        let work = DispatchWorkItem { [weak self] in self?.error = nil }
-        dismissError = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
-    }
-    func refreshPermissionIfNeeded() {
-        if error != nil && AXIsProcessTrusted() && error?.hasPrefix("Allow BytRoom") == true {
-            dismissError?.cancel(); error = nil
-        }
-    }
-
-    func start() {
-        guard !active else { return }
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        guard AXIsProcessTrusted() else {
-            _ = AXIsProcessTrustedWithOptions(options)
-            showError("Allow BytRoom in System Settings → Privacy & Security → Accessibility, then try again.")
-            return
-        }
-        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
-        guard let eventTap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: CGEventMask(mask), callback: { _, type, event, info in
-            if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                if let info = info {
-                    let lock = Unmanaged<KeyboardLock>.fromOpaque(info).takeUnretainedValue()
-                    DispatchQueue.main.async { lock.stop(); lock.showError("Keyboard protection was interrupted. Start it again to continue.") }
-                }
-                return Unmanaged.passUnretained(event)
-            }
-            return nil
-        }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            showError("Could not start keyboard protection. Check Accessibility permission and try again.")
-            return
-        }
-        tap = eventTap
-        guard let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0) else {
-            CFMachPortInvalidate(eventTap)
-            tap = nil
-            showError("Could not initialize keyboard protection. Please restart BytRoom and try again.")
-            return
-        }
-        source = runLoopSource
-        CFRunLoopAddSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
-        CGEvent.tapEnable(tap: eventTap, enable: true)
-        guard CGEvent.tapIsEnabled(tap: eventTap) else {
-            stop()
-            showError("Keyboard protection could not be enabled. Check Accessibility permission and restart BytRoom.")
-            return
-        }
-        error = nil
-        active = true
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-    }
-    func stop() {
-        if let tap = tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
-        if let source = source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
-        tap = nil; source = nil; active = false
-        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
-    }
-    deinit { stop() }
-}
 
 // A non-activating panel must explicitly accept the first mouse click.
 final class LauncherHostingView<Content: View>: NSHostingView<Content> {
@@ -78,9 +8,9 @@ final class LauncherHostingView<Content: View>: NSHostingView<Content> {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let lock = KeyboardLock()
     let clipboard = ClipboardStore()
     var toolsWindow: NSWindow?
+    var searchWindow: NSWindow?
     var panel: NSPanel?
     var timer: Timer?
     var armed = true
@@ -93,14 +23,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.button?.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "BytRoom")
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Open BytRoom", action: #selector(openFromMenu), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "Stop keyboard cleaning", action: #selector(stopCleaning), keyEquivalent: ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit BytRoom", action: #selector(quit), keyEquivalent: "q"))
         status.menu = menu
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.checkCorner() }
     }
     func checkCorner() {
-        lock.refreshPermissionIfNeeded()
         let point = NSEvent.mouseLocation
         if let panel = panel, panel.isVisible, let screen = showingScreen {
             let dx = point.x - screen.frame.minX
@@ -128,25 +56,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc func openFromMenu() { show(on: NSScreen.main ?? NSScreen.screens[0]) }
-    @objc func stopCleaning() { lock.stop(); panel?.close() }
-    @objc func quit() { lock.stop(); NSApp.terminate(nil) }
+    @objc func quit() { NSApp.terminate(nil) }
     func showTools(settings: Bool) {
         hide()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = settings ? "BytRoom Settings" : "Clipboard History"
+        window.title = settings ? "Settings" : "BYTClip"
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ToolsView(store: clipboard, settings: settings))
         window.center()
         toolsWindow = window
+        presentFromCorner(window)
+    }
+    func showSearch() {
+        hide()
+        if let window = searchWindow, window.isVisible { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 580), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "BYTSearch"
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: FolderSearchView())
+        window.center(); searchWindow = window
+        presentFromCorner(window)
+    }
+    func presentFromCorner(_ window: NSWindow) {
+        let destination = window.frame
+        let screen = showingScreen ?? NSScreen.main ?? NSScreen.screens[0]
+        let start = NSRect(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 20, width: destination.width, height: destination.height)
         NSApp.activate(ignoringOtherApps: true)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        window.setFrame(start, display: false)
+        window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
+        let overshoot = destination.offsetBy(dx: 16, dy: 12)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.38
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.75, 0.24, 1.0)
+            window.animator().setFrame(overshoot, display: true)
+            window.animator().alphaValue = 1
+        } completionHandler: { [weak window] in
+            guard let window = window, window.isVisible else { return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.18
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                window.animator().setFrame(destination, display: true)
+            }
+        }
     }
     func show(on screen: NSScreen) {
         if panel?.isVisible == true { return }
         let panel = NSPanel(contentRect: NSRect(x: screen.frame.minX, y: screen.frame.minY, width: 320, height: 320), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
         panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = LauncherHostingView(rootView: LauncherView(lock: lock, openTools: { [weak self] settings in self?.showTools(settings: settings) }))
+        panel.contentView = LauncherHostingView(rootView: LauncherView(openTools: { [weak self] settings in self?.showTools(settings: settings) }, openSearch: { [weak self] in self?.showSearch() }))
         panel.alphaValue = 0
         self.panel = panel; showingScreen = screen; lastInside = Date()
         panel.orderFrontRegardless()
@@ -163,7 +130,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct GlassToolButton: View {
     let symbol: String
     let label: String
-    var active = false
     let action: () -> Void
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -171,7 +137,7 @@ struct GlassToolButton: View {
         Button(action: action) {
             ZStack {
                 Circle().fill(.ultraThinMaterial)
-                Circle().fill(LinearGradient(colors: [active ? .mint.opacity(0.75) : .white.opacity(0.32), .white.opacity(0.06), .black.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Circle().fill(LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.06), .black.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 Circle().stroke(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.12), .white.opacity(0.32)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
                 Image(systemName: symbol).font(.system(size: 22, weight: .medium)).foregroundStyle(.white)
             }.frame(width: 68, height: 68).shadow(color: .black.opacity(0.22), radius: 12, y: 6)
@@ -192,8 +158,8 @@ struct GlassPressStyle: ButtonStyle {
 }
 
 struct LauncherView: View {
-    @ObservedObject var lock: KeyboardLock
     let openTools: (Bool) -> Void
+    let openSearch: () -> Void
     var body: some View {
         ZStack(alignment: .topLeading) {
             // SwiftPM's resource bundle is embedded in the app's Resources directory.
@@ -207,27 +173,16 @@ struct LauncherView: View {
                 }.frame(width: 94, height: 94).clipShape(Circle())
                     .position(x: 65, y: 255).accessibilityLabel("BytRoom")
             }
-            GlassToolButton(symbol: lock.active ? "checkmark" : "keyboard", label: lock.active ? "Finish cleaning" : "Start Clean My PC", active: lock.active) {
-                if lock.active { lock.stop() } else { lock.start() }
+            GlassToolButton(symbol: "magnifyingglass", label: "BYTSearch") {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now); openSearch()
             }.position(x: 190, y: 260)
-            GlassToolButton(symbol: "doc.on.clipboard", label: "Clipboard history") {
+            GlassToolButton(symbol: "doc.on.clipboard", label: "BYTClip") {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now); openTools(false)
             }.position(x: 155, y: 175)
             GlassToolButton(symbol: "gearshape", label: "Settings") {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now); openTools(true)
             }.position(x: 68, y: 130)
-            if let error = lock.error {
-                Text(error)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.25), lineWidth: 0.5))
-                    .frame(maxWidth: 205)
-                    .position(x: 165, y: 150)
-                    .allowsHitTesting(false)
-            }
+
         }.frame(width: 320, height: 320).clipped()
     }
 

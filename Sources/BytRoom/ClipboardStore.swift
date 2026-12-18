@@ -1,7 +1,6 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
-import ApplicationServices
 
 struct ClipboardItem: Identifiable, Equatable {
     let id = UUID()
@@ -58,47 +57,94 @@ final class ClipboardStore: ObservableObject {
 struct ToolsView: View {
     @ObservedObject var store: ClipboardStore
     let settings: Bool
+    @State private var copiedID: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(settings ? "Settings" : "Clipboard history").font(.title2.bold())
-            if settings {
-                Toggle("Save copied text and images during this session", isOn: $store.enabled)
-                Text("History is kept in memory and cleared when BytRoom quits. It may contain sensitive information.").font(.callout).foregroundStyle(.secondary)
-                Button("Clear clipboard history") { store.items.removeAll() }
-                Divider()
-                Text(AXIsProcessTrusted() ? "Accessibility access granted" : "Accessibility access needed for keyboard cleaning").font(.callout)
-                Button("Open Accessibility Settings") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(url) }
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(settings ? "Settings" : "BYTClip").font(.system(size: 25, weight: .bold, design: .rounded))
+                    Text(settings ? "Make BytRoom feel like yours." : "Everything you copied, close at hand.")
+                        .font(.callout).foregroundStyle(.secondary)
                 }
-            } else if store.items.isEmpty {
-                Text(store.enabled ? "Copied text and images will appear here." : "Clipboard history is paused in Settings.").foregroundStyle(.secondary)
-            } else {
-                Text("Select an item to copy it again.").font(.callout).foregroundStyle(.secondary)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(store.items) { item in
-                            HStack {
-                                Button { store.copy(item) } label: {
-                                    Group {
-                                        if let data = item.imageData, let image = NSImage(data: data) {
-                                            Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 220, maxHeight: 110)
-                                        } else { Text(item.text ?? "").lineLimit(3) }
-                                    }.frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                                }.buttonStyle(.plain)
-                                if let data = item.imageData {
-                                    Button { store.saveImage(data) } label: { Image(systemName: "square.and.arrow.down") }
-                                        .help("Save image to Desktop").padding(.trailing, 10)
-                                }
-                            }.background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                Spacer()
+                Image(systemName: settings ? "gearshape" : "doc.on.clipboard")
+                    .font(.system(size: 22)).foregroundStyle(.tint)
+            }
+            if settings {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.on.clipboard.fill").font(.title3).foregroundStyle(.tint).frame(width: 35, height: 35).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Clipboard history").font(.headline)
+                            Text(store.enabled ? "Collecting text and images" : "Collection is paused").font(.caption).foregroundStyle(.secondary)
                         }
+                        Spacer()
+                        Toggle("Clipboard history", isOn: $store.enabled).labelsHidden()
+                            .onChange(of: store.enabled) { _ in NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+                    }
+                    Divider().opacity(0.5)
+                    Text("Saved in memory for this session and cleared when BytRoom quits. Copied content may be sensitive.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("Clear clipboard history") { clear() }.disabled(store.items.isEmpty)
+                }.padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.08)))
+                Spacer()
+            } else {
+                HStack {
+                    Text("RECENT").font(.caption.weight(.bold)).tracking(1).foregroundStyle(.secondary)
+                    Text("\(store.items.count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    if !store.items.isEmpty { Button("Clear") { clear() }.buttonStyle(.plain).font(.callout).foregroundStyle(.secondary) }
+                }
+                if store.items.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "doc.on.clipboard").font(.system(size: 30)).foregroundStyle(.secondary.opacity(0.6))
+                        Text(store.enabled ? "Your clipboard is clear" : "Clipboard history is paused").font(.headline)
+                        Text(store.enabled ? "Copy text or an image to see it here." : "Turn it back on in Settings.").font(.callout).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(store.items) { item in
+                                HStack(spacing: 10) {
+                                    Button {
+                                        store.copy(item)
+                                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { copiedID = item.id }
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if copiedID == item.id { copiedID = nil } }
+                                    } label: {
+                                        HStack(alignment: .top, spacing: 12) {
+                                            Image(systemName: item.imageData == nil ? "text.alignleft" : "photo")
+                                                .font(.system(size: 15)).foregroundStyle(.tint).frame(width: 30, height: 30).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                if let data = item.imageData, let image = NSImage(data: data) {
+                                                    Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 250, maxHeight: 120).clipShape(RoundedRectangle(cornerRadius: 8))
+                                                } else { Text(item.text ?? "").lineLimit(3).multilineTextAlignment(.leading) }
+                                                Text(copiedID == item.id ? "Copied" : (item.imageData == nil ? "Text" : "Image"))
+                                                    .font(.caption).foregroundStyle(copiedID == item.id ? Color.accentColor : Color.secondary)
+                                            }
+                                            Spacer(minLength: 0)
+                                        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                    if let data = item.imageData {
+                                        Button { store.saveImage(data) } label: { Image(systemName: "square.and.arrow.down").frame(width: 32, height: 32) }
+                                            .buttonStyle(.plain).help("Save image to Desktop").padding(.trailing, 10)
+                                    }
+                                }.background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(.primary.opacity(0.08)))
+                            }
+                        }.padding(.vertical, 2)
                     }
                 }
-                Button("Clear history") { store.items.removeAll() }
             }
-            Spacer(minLength: 0)
-        }.padding(24).frame(width: 400, height: 400, alignment: .topLeading)
+        }.padding(24).frame(minWidth: 400, minHeight: 400, alignment: .topLeading)
+            .background(SearchGlassBackground())
             .alert("Couldn't save image", isPresented: Binding(get: { store.saveError != nil }, set: { if !$0 { store.saveError = nil } })) {
                 Button("OK") { store.saveError = nil }
             } message: { Text(store.saveError ?? "") }
+    }
+    func clear() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { store.items.removeAll() }
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
     }
 }
