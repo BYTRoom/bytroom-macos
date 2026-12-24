@@ -72,7 +72,10 @@ struct ToolsView: View {
                     .font(.system(size: 22)).foregroundStyle(.tint)
             }
             if settings {
-                VStack(alignment: .leading, spacing: 14) {
+                ScrollView { VStack(alignment: .leading, spacing: 14) {
+                    BYTDeviceSettingsView().padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.08)))
+                    VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         Image(systemName: "doc.on.clipboard.fill").font(.title3).foregroundStyle(.tint).frame(width: 35, height: 35).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                         VStack(alignment: .leading, spacing: 3) {
@@ -86,8 +89,9 @@ struct ToolsView: View {
                     Divider().opacity(0.5)
                     Text("Saved in memory for this session and cleared when BytRoom quits. Copied content may be sensitive.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("Clear clipboard history") { clear() }.disabled(store.items.isEmpty)
-                }.padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    }.padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.08)))
+                }.padding(.bottom, 4) }
                 Spacer()
             } else {
                 HStack {

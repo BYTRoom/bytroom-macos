@@ -9,6 +9,11 @@ if ! security find-identity -v -p codesigning | rg -F -q -- "$BYTROOM_SIGNING_ID
     echo "Code-signing identity not available or trusted: $BYTROOM_SIGNING_IDENTITY" >&2
     exit 1
 fi
+VERSION="${BYTROOM_VERSION:-1.0.0}"
+if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+    echo "BYTROOM_VERSION must contain one to three numeric components." >&2
+    exit 1
+fi
 swift build -c release
 APP="$(pwd)/build/BytRoom.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -24,10 +29,10 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/BytRoom.icns"
 rm -rf "$(dirname "$ICONSET")"
-cat > "$APP/Contents/Info.plist" <<'PLIST'
+cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleExecutable</key><string>BytRoom</string><key>CFBundleIdentifier</key><string>com.bytroom.macos</string><key>CFBundleIconFile</key><string>BytRoom</string><key>CFBundleName</key><string>BytRoom</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/></dict></plist>
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>BytRoom</string><key>CFBundleIdentifier</key><string>com.bytroom.macos</string><key>CFBundleIconFile</key><string>BytRoom</string><key>CFBundleName</key><string>BytRoom</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${VERSION}</string><key>CFBundleVersion</key><string>${VERSION}</string><key>NSLocalNetworkUsageDescription</key><string>Find nearby BytRoom devices for file transfers.</string><key>NSBonjourServices</key><array><string>_bytnext._tcp</string></array><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/></dict></plist>
 PLIST
 codesign --force --deep --options runtime --identifier com.bytroom.macos --sign "$BYTROOM_SIGNING_IDENTITY" "$APP"
 echo "Built $APP"
