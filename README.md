@@ -33,7 +33,7 @@ You need macOS 13 or later, Git, Xcode Command Line Tools, and permission to acc
 
    The script builds the app and its resources, creates an app bundle at that path, and signs it ad hoc for **local development only**. It does not notarize the app or make a distributable installer. Run it again after pulling source changes. Quit an older running copy before rebuilding or launching the new one so you don't have duplicate instances.
 
-4. Find the BytRoom icon in the menu bar, or move the pointer to the bottom-left corner of a display. Choose Settings, BYTSearch, BYTClip, or BYTNext. Use the menu-bar icon to quit the app.
+4. Find the BytRoom icon in the menu bar, or move the pointer to the bottom-left corner of a display. Choose Settings, BYTSearch, BYTClip, or BYTNext. Closing a tool window leaves the app running in the menu bar; use its menu-bar icon to quit. On first launch BytRoom attempts to enable **Start at login**. You can change that in BytRoom Settings or macOS System Settings → General → Login Items & Extensions. macOS may require approval. If you move the app or rebuild it with a different signature, check the login item again.
 
 5. For device features, open the corner's **Settings**, turn on device connections, and accept local-network access if macOS asks. On Android, open BytRoom Settings on the same network, select the other device, and accept the connection. Enable clipboard sync on both devices if desired. The devices' identities are not verified; use a trusted network and accept only requests you expect.
 

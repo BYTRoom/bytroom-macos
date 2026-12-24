@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var showingScreen: NSScreen?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        LoginItemModel.shared.configureOnFirstLaunch()
         _ = BYTNextModel.shared
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "BytRoom")
@@ -34,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if CommandLine.arguments.contains("--bytnext") { DispatchQueue.main.async { [weak self] in self?.openNext() } }
         if CommandLine.arguments.contains("--settings") { DispatchQueue.main.async { [weak self] in self?.showTools(settings: true) } }
     }
+    func applicationDidBecomeActive(_ notification: Notification) { LoginItemModel.shared.refresh() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func checkCorner() {
         let point = NSEvent.mouseLocation
         if let panel = panel, panel.isVisible, let screen = showingScreen {
@@ -223,6 +226,11 @@ struct LauncherView: View {
         }.frame(width: 320, height: 320).clipped()
     }
 
+}
+
+if CommandLine.arguments.contains("--login-item-status") {
+    print(LoginItemModel.shared.detail)
+    exit(0)
 }
 
 let app = NSApplication.shared
