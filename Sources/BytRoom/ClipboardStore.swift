@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import ServiceManagement
 
 struct ClipboardItem: Identifiable, Equatable {
     let id = UUID()
@@ -56,6 +57,7 @@ final class ClipboardStore: ObservableObject {
 
 struct ToolsView: View {
     @ObservedObject var store: ClipboardStore
+    @ObservedObject private var loginItem = LoginItemModel.shared
     let settings: Bool
     @State private var copiedID: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,7 +74,20 @@ struct ToolsView: View {
                     .font(.system(size: 22)).foregroundStyle(.tint)
             }
             if settings {
-                VStack(alignment: .leading, spacing: 14) {
+                ScrollView { VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle(isOn: Binding(get: { loginItem.requested }, set: { loginItem.setEnabled($0); NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) })) {
+                            Text("Start at login").font(.headline)
+                        }
+                        Text(loginItem.detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if loginItem.status == .requiresApproval {
+                            Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                        }
+                    }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.08)))
+                    BYTDeviceSettingsView().padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.08)))
+                    VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         Image(systemName: "doc.on.clipboard.fill").font(.title3).foregroundStyle(.tint).frame(width: 35, height: 35).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                         VStack(alignment: .leading, spacing: 3) {
@@ -86,8 +101,9 @@ struct ToolsView: View {
                     Divider().opacity(0.5)
                     Text("Saved in memory for this session and cleared when BytRoom quits. Copied content may be sensitive.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("Clear clipboard history") { clear() }.disabled(store.items.isEmpty)
-                }.padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    }.padding(16).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                     .overlay(RoundedRectangle(cornerRadius: 16).stroke(.primary.opacity(0.08)))
+                }.padding(.bottom, 4) }
                 Spacer()
             } else {
                 HStack {

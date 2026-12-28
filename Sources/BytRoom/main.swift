@@ -7,10 +7,11 @@ final class LauncherHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let clipboard = ClipboardStore()
     var toolsWindow: NSWindow?
     var searchWindow: NSWindow?
+    var nextWindow: NSWindow?
     var panel: NSPanel?
     var timer: Timer?
     var armed = true
@@ -19,15 +20,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var showingScreen: NSScreen?
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        LoginItemModel.shared.configureOnFirstLaunch()
+        _ = BYTNextModel.shared
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         status.button?.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "BytRoom")
         let menu = NSMenu()
         menu.addItem(NSMenuItem(title: "Open BytRoom", action: #selector(openFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Open BYTNext", action: #selector(openNextFromMenu), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettingsFromMenu), keyEquivalent: ","))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit BytRoom", action: #selector(quit), keyEquivalent: "q"))
         status.menu = menu
         timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in self?.checkCorner() }
+        if CommandLine.arguments.contains("--bytnext") { DispatchQueue.main.async { [weak self] in self?.openNext() } }
+        if CommandLine.arguments.contains("--settings") { DispatchQueue.main.async { [weak self] in self?.showTools(settings: true) } }
     }
+    func applicationDidBecomeActive(_ notification: Notification) { LoginItemModel.shared.refresh() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func checkCorner() {
         let point = NSEvent.mouseLocation
         if let panel = panel, panel.isVisible, let screen = showingScreen {
@@ -57,12 +66,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func openFromMenu() { show(on: NSScreen.main ?? NSScreen.screens[0]) }
     @objc func quit() { NSApp.terminate(nil) }
+    @objc func openNextFromMenu() { openNext() }
+    @objc func openSettingsFromMenu() { showTools(settings: true) }
+    func configureTitleBar(_ window: NSWindow) {
+        window.titleVisibility = .visible
+        window.titlebarAppearsTransparent = false
+        window.styleMask.remove(.fullSizeContentView)
+        window.isMovableByWindowBackground = false
+        window.hasShadow = true
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(kind)?.isHidden = false
+        }
+    }
     func showTools(settings: Bool) {
         hide()
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: settings ? 500 : 440, height: settings ? 700 : 400), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = settings ? "Settings" : "BYTClip"
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        configureTitleBar(window)
+        window.isOpaque = true
+        window.backgroundColor = .windowBackgroundColor
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: ToolsView(store: clipboard, settings: settings))
         window.center()
@@ -74,8 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let window = searchWindow, window.isVisible { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 580), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "BYTSearch"
-        window.isOpaque = false
-        window.backgroundColor = .clear
+        configureTitleBar(window)
+        window.isOpaque = true
+        window.backgroundColor = .windowBackgroundColor
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: FolderSearchView())
         window.center(); searchWindow = window
@@ -108,12 +131,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
+    func openNext() {
+        hide()
+        if let window = nextWindow, window.isVisible { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 490), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.title = "BYTNext"; configureTitleBar(window); window.isOpaque = true; window.backgroundColor = .windowBackgroundColor; window.isReleasedWhenClosed = false; window.delegate = self
+        window.contentView = NSHostingView(rootView: BYTNextView())
+        window.center(); nextWindow = window; presentFromCorner(window)
+    }
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === nextWindow else { return }
+        window.contentView = nil
+        nextWindow = nil
+    }
     func show(on screen: NSScreen) {
         if panel?.isVisible == true { return }
         let panel = NSPanel(contentRect: NSRect(x: screen.frame.minX, y: screen.frame.minY, width: 320, height: 320), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
         panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.contentView = LauncherHostingView(rootView: LauncherView(openTools: { [weak self] settings in self?.showTools(settings: settings) }, openSearch: { [weak self] in self?.showSearch() }))
+        panel.contentView = LauncherHostingView(rootView: LauncherView(openTools: { [weak self] settings in self?.showTools(settings: settings) }, openSearch: { [weak self] in self?.showSearch() }, openNext: { [weak self] in self?.openNext() }))
         panel.alphaValue = 0
         self.panel = panel; showingScreen = screen; lastInside = Date()
         panel.orderFrontRegardless()
@@ -160,6 +196,7 @@ struct GlassPressStyle: ButtonStyle {
 struct LauncherView: View {
     let openTools: (Bool) -> Void
     let openSearch: () -> Void
+    let openNext: () -> Void
     var body: some View {
         ZStack(alignment: .topLeading) {
             // SwiftPM's resource bundle is embedded in the app's Resources directory.
@@ -176,6 +213,9 @@ struct LauncherView: View {
             GlassToolButton(symbol: "magnifyingglass", label: "BYTSearch") {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now); openSearch()
             }.position(x: 190, y: 260)
+            GlassToolButton(symbol: "arrow.left.arrow.right", label: "BYTNext") {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now); openNext()
+            }.position(x: 245, y: 175)
             GlassToolButton(symbol: "doc.on.clipboard", label: "BYTClip") {
                 NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now); openTools(false)
             }.position(x: 155, y: 175)
@@ -186,6 +226,11 @@ struct LauncherView: View {
         }.frame(width: 320, height: 320).clipped()
     }
 
+}
+
+if CommandLine.arguments.contains("--login-item-status") {
+    print(LoginItemModel.shared.detail)
+    exit(0)
 }
 
 let app = NSApplication.shared
