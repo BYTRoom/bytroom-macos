@@ -9,7 +9,8 @@ final class LauncherHostingView<Content: View>: NSHostingView<Content> {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let clipboard = ClipboardStore()
-    var toolsWindow: NSWindow?
+    var clipboardWindow: NSWindow?
+    var settingsWindow: NSWindow?
     var searchWindow: NSWindow?
     var nextWindow: NSWindow?
     var panel: NSPanel?
@@ -64,7 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if self?.panel === panel { self?.panel = nil }
         }
     }
-    @objc func openFromMenu() { show(on: NSScreen.main ?? NSScreen.screens[0]) }
+    @objc func openFromMenu() {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        show(on: screen)
+    }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func openNextFromMenu() { openNext() }
     @objc func openSettingsFromMenu() { showTools(settings: true) }
@@ -80,39 +84,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func showTools(settings: Bool) {
         hide()
+        if let existing = settings ? settingsWindow : clipboardWindow {
+            showExistingWindow(existing)
+            return
+        }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: settings ? 500 : 440, height: settings ? 700 : 400), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = settings ? "Settings" : "BYTClip"
         configureTitleBar(window)
         window.isOpaque = true
         window.backgroundColor = .windowBackgroundColor
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.contentView = NSHostingView(rootView: ToolsView(store: clipboard, settings: settings))
         window.center()
-        toolsWindow = window
+        if settings { settingsWindow = window } else { clipboardWindow = window }
         presentFromCorner(window)
+    }
+    private func showExistingWindow(_ window: NSWindow) {
+        NSApp.activate(ignoringOtherApps: true)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
     }
     func showSearch() {
         hide()
-        if let window = searchWindow, window.isVisible { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        if let window = searchWindow { showExistingWindow(window); return }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 580), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "BYTSearch"
         configureTitleBar(window)
         window.isOpaque = true
         window.backgroundColor = .windowBackgroundColor
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.contentView = NSHostingView(rootView: FolderSearchView())
         window.center(); searchWindow = window
         presentFromCorner(window)
     }
     func presentFromCorner(_ window: NSWindow) {
         let destination = window.frame
-        let screen = showingScreen ?? NSScreen.main ?? NSScreen.screens[0]
-        let start = NSRect(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 20, width: destination.width, height: destination.height)
         NSApp.activate(ignoringOtherApps: true)
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        guard let screen = showingScreen ?? NSScreen.main ?? NSScreen.screens.first,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             window.makeKeyAndOrderFront(nil)
             return
         }
+        let start = NSRect(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 20, width: destination.width, height: destination.height)
         window.setFrame(start, display: false)
         window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
@@ -133,16 +148,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func openNext() {
         hide()
-        if let window = nextWindow, window.isVisible { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        if let window = nextWindow { showExistingWindow(window); return }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 490), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "BYTNext"; configureTitleBar(window); window.isOpaque = true; window.backgroundColor = .windowBackgroundColor; window.isReleasedWhenClosed = false; window.delegate = self
         window.contentView = NSHostingView(rootView: BYTNextView())
         window.center(); nextWindow = window; presentFromCorner(window)
     }
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === nextWindow else { return }
+        guard let window = notification.object as? NSWindow else { return }
+        if window === clipboardWindow { clipboardWindow = nil }
+        else if window === settingsWindow { settingsWindow = nil }
+        else if window === searchWindow { searchWindow = nil }
+        else if window === nextWindow { nextWindow = nil }
+        else { return }
         window.contentView = nil
-        nextWindow = nil
     }
     func show(on screen: NSScreen) {
         if panel?.isVisible == true { return }

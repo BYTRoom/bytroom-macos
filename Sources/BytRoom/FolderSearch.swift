@@ -9,6 +9,34 @@ struct FolderResult: Identifiable {
     var id: URL { url }
 }
 
+enum FolderSearchEngine {
+    static func search(root: URL, term: String, isCancelled: () -> Bool) -> ([FolderResult], Bool, Bool) {
+        let manager = FileManager.default
+        let root = root.resolvingSymlinksInPath().standardizedFileURL
+        var hadError = false
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+        guard let enumerator = manager.enumerator(at: root, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in hadError = true; return true }) else { return ([], false, true) }
+        var found: [FolderResult] = []
+        var limited = false
+        while let item = enumerator.nextObject() as? URL {
+            if isCancelled() { break }
+            guard let values = try? item.resourceValues(forKeys: Set(keys)) else { hadError = true; continue }
+            // FileManager's URL enumerator does not traverse symbolic links.
+            // Calling skipDescendants on a link can skip unrelated entries.
+            if values.isSymbolicLink == true { continue }
+            if item.lastPathComponent.localizedStandardContains(term) {
+                let resolvedPath = item.resolvingSymlinksInPath().standardizedFileURL.path
+                let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+                guard resolvedPath.hasPrefix(rootPrefix) else { hadError = true; continue }
+                let path = String(resolvedPath.dropFirst(rootPrefix.count))
+                found.append(FolderResult(url: item, isDirectory: values.isDirectory == true, relativePath: path))
+                if found.count == 500 { limited = true; break }
+            }
+        }
+        return (found.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }, limited, hadError)
+    }
+}
+
 @MainActor final class FolderSearchModel: ObservableObject {
     @Published var folder: URL?
     @Published var query = "" { didSet { scheduleSearch() } }
@@ -40,23 +68,7 @@ struct FolderResult: Identifiable {
             try? await Task.sleep(nanoseconds: 220_000_000)
             guard !Task.isCancelled else { return }
             let search = Task.detached(priority: .userInitiated) { () -> ([FolderResult], Bool, Bool) in
-                let manager = FileManager.default
-                var hadError = false
-                let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
-                guard let enumerator = manager.enumerator(at: root, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in hadError = true; return true }) else { return ([], false, true) }
-                var found: [FolderResult] = []
-                var limited = false
-                while let item = enumerator.nextObject() as? URL {
-                    if Task.isCancelled { break }
-                    guard let values = try? item.resourceValues(forKeys: Set(keys)) else { hadError = true; continue }
-                    if values.isSymbolicLink == true { enumerator.skipDescendants(); continue }
-                    if item.lastPathComponent.localizedStandardContains(term) {
-                        let path = String(item.path.dropFirst(root.path.hasSuffix("/") ? root.path.count : root.path.count + 1))
-                        found.append(FolderResult(url: item, isDirectory: values.isDirectory == true, relativePath: path))
-                        if found.count == 500 { limited = true; break }
-                    }
-                }
-                return (found.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }, limited, hadError)
+                FolderSearchEngine.search(root: root, term: term, isCancelled: { Task.isCancelled })
             }
             let output = await withTaskCancellationHandler(operation: { await search.value }, onCancel: { search.cancel() })
             guard !Task.isCancelled else { return }
