@@ -4,7 +4,7 @@ BytRoom is a macOS menu-bar companion with a bottom-left corner launcher, BYTSea
 
 ## Set up from Git
 
-You need macOS 13 or later, Git, Xcode Command Line Tools, and permission to access this private GitHub repository. A paid Apple Developer membership is **not** required for a local build. The build uses the architecture of the Mac on which you run it.
+You need macOS 13 or later, Git, and Xcode Command Line Tools. The GitHub repository is public. A paid Apple Developer membership is **not** required for a local build. The build uses the architecture of the Mac on which you run it.
 
 1. Install Apple's command-line tools if needed:
 
@@ -21,8 +21,6 @@ You need macOS 13 or later, Git, Xcode Command Line Tools, and permission to acc
    cd bytroom-macos
    git switch dev
    ```
-
-   GitHub must grant your account access to the private repository. For HTTPS Git access, use GitHub's supported authentication method; GitHub account passwords do not work as Git passwords.
 
 3. Build a local app and open it:
 
@@ -48,7 +46,7 @@ open "build/BytRoom Local.app"
 
 ## Troubleshooting
 
-- If cloning fails, confirm your GitHub account has been granted access to the private repository and authenticate Git. Never paste access tokens into issues or documentation.
+- If cloning fails, check your internet connection, Git installation, and repository URL.
 - If `xcode-select` or Swift is missing, install Xcode Command Line Tools and retry.
 - If the corner launcher is missing, confirm the app is running and use its menu-bar icon. Quit older copies before opening a new build.
 - If nearby devices do not appear, keep both apps running on the same network, enable device connections, and check macOS Local Network permission in System Settings. A disconnected device must be connected again; automatic reconnection is not currently implemented.
@@ -62,3 +60,5 @@ BYTSearch searches the selected folder and its descendants. BYTClip keeps up to 
 ## Signed distribution
 
 A public DMG must be built using a Developer ID Application certificate and Apple notarization. This is separate from local Git setup; see `scripts/package-dmg.sh`. Do not distribute the local ad-hoc build as a verified release.
+
+Before distributing an update, run the checks in [the macOS release checklist](docs/release-checklist.md). BYTNext device identity is not verified, and release signing and notarization must succeed before the app can be treated as a publicly distributable build.

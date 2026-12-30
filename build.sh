@@ -5,7 +5,7 @@ if [[ -z "${BYTROOM_SIGNING_IDENTITY:-}" ]]; then
     echo "Set BYTROOM_SIGNING_IDENTITY to a stable code-signing identity. Refusing ad-hoc signing." >&2
     exit 1
 fi
-if ! security find-identity -v -p codesigning | rg -F -q -- "$BYTROOM_SIGNING_IDENTITY"; then
+if ! security find-identity -v -p codesigning | grep -F -q -- "$BYTROOM_SIGNING_IDENTITY"; then
     echo "Code-signing identity not available or trusted: $BYTROOM_SIGNING_IDENTITY" >&2
     exit 1
 fi
@@ -32,7 +32,9 @@ rm -rf "$(dirname "$ICONSET")"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleExecutable</key><string>BytRoom</string><key>CFBundleIdentifier</key><string>com.bytroom.macos</string><key>CFBundleIconFile</key><string>BytRoom</string><key>CFBundleName</key><string>BytRoom</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${VERSION}</string><key>CFBundleVersion</key><string>${VERSION}</string><key>NSLocalNetworkUsageDescription</key><string>Find nearby BytRoom devices for file transfers.</string><key>NSBonjourServices</key><array><string>_bytnext._tcp</string></array><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/></dict></plist>
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>BytRoom</string><key>CFBundleIdentifier</key><string>com.bytroom.macos</string><key>CFBundleIconFile</key><string>BytRoom</string><key>CFBundleName</key><string>BytRoom</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${VERSION}</string><key>CFBundleVersion</key><string>${VERSION}</string><key>LSMinimumSystemVersion</key><string>13.0</string><key>NSLocalNetworkUsageDescription</key><string>Find nearby BytRoom devices for file and clipboard sharing.</string><key>NSBonjourServices</key><array><string>_bytnext._tcp</string></array><key>LSUIElement</key><true/><key>NSHighResolutionCapable</key><true/></dict></plist>
 PLIST
-codesign --force --deep --options runtime --identifier com.bytroom.macos --sign "$BYTROOM_SIGNING_IDENTITY" "$APP"
+plutil -lint "$APP/Contents/Info.plist"
+codesign --force --deep --options runtime --timestamp --identifier com.bytroom.macos --sign "$BYTROOM_SIGNING_IDENTITY" "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
 echo "Built $APP"
